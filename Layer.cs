@@ -19,14 +19,15 @@
         /// Initializes a network layer and populates it with neurons.
         /// </summary>
         /// <param name="neuronsNumber">Number of neurons in this layer.</param>
-        /// <param name="previousLayerNeuronNumber">Number of neurons in the preceding layer.</param>
-        public Layer(int neuronsNumber, int previousLayerNeuronsNumber)
+        /// <param name="previousLayerNeuronsNumber">Number of neurons in the preceding layer.</param>
+        /// <param name="random">Shared random source for starting weights (see Neuron).</param>
+        public Layer(int neuronsNumber, int previousLayerNeuronsNumber, Random? random = null)
         {
             Neurons = new Neuron[neuronsNumber];
 
             for (int i = 0; i < Neurons.Length; i++)
             {
-                Neurons[i] = new Neuron(previousLayerNeuronsNumber);
+                Neurons[i] = new Neuron(previousLayerNeuronsNumber, random);
             }
         }
     }

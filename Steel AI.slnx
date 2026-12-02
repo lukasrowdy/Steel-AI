@@ -1,3 +1,5 @@
 <Solution>
   <Project Path="Steel AI.csproj" />
+  <Project Path="SteelAI.Console/SteelAI.Console.csproj" />
+  <Project Path="SteelAI.Tests/SteelAI.Tests.csproj" />
 </Solution>

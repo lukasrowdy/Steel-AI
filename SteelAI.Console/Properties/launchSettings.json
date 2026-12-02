@@ -1,0 +1,20 @@
+{
+  "profiles": {
+    "XOR": {
+      "commandName": "Project",
+      "commandLineArgs": "xor"
+    },
+    "XOR (retrain)": {
+      "commandName": "Project",
+      "commandLineArgs": "xor --retrain"
+    },
+    "Digits": {
+      "commandName": "Project",
+      "commandLineArgs": "digits"
+    },
+    "Download MNIST": {
+      "commandName": "Project",
+      "commandLineArgs": "download-mnist"
+    }
+  }
+}

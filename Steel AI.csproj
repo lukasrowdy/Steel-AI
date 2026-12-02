@@ -7,7 +7,17 @@
     <RootNamespace>Steel_AI</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-	
+    <!--
+      SteelAI.Console and SteelAI.Tests live in subfolders of this folder. By default
+      a project grabs every .cs file under its folder, so without this line the
+      Windows app would try to compile the console app and the tests too.
+    -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);SteelAI.Console\**;SteelAI.Tests\**</DefaultItemExcludes>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Ship your starter drawings with a published copy of the app. -->
+    <None Update="Data\my_custom_digits.csv" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
 </Project>

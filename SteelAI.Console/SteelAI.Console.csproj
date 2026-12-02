@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The console version of Steel AI. It runs XOR, digit training and the
+    MNIST download in a normal terminal window, and it builds on any OS
+    (no Windows Forms), which is what lets the GitHub build check run the tests.
+
+    It doesn't have its own copy of the network code: the <Compile Include>
+    lines below pull in the SAME .cs files the Windows app uses, so there is
+    still only one Algorithm.cs, one Trainer.cs, and so on.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Steel_AI</RootNamespace>
+    <AssemblyName>SteelAI.Console</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Algorithm.cs" Link="Shared\Algorithm.cs" />
+    <Compile Include="..\CommandLine.cs" Link="Shared\CommandLine.cs" />
+    <Compile Include="..\DataPaths.cs" Link="Shared\DataPaths.cs" />
+    <Compile Include="..\DigitPreprocessor.cs" Link="Shared\DigitPreprocessor.cs" />
+    <Compile Include="..\Layer.cs" Link="Shared\Layer.cs" />
+    <Compile Include="..\NetworkState.cs" Link="Shared\NetworkState.cs" />
+    <Compile Include="..\NeuralNetwork.cs" Link="Shared\NeuralNetwork.cs" />
+    <Compile Include="..\Neuron.cs" Link="Shared\Neuron.cs" />
+    <Compile Include="..\Trainer.cs" Link="Shared\Trainer.cs" />
+    <Compile Include="..\XorProgram.cs" Link="Shared\XorProgram.cs" />
+    <Compile Include="..\Data\DigitDataset.cs" Link="Shared\Data\DigitDataset.cs" />
+    <Compile Include="..\Data\DigitsProgram.cs" Link="Shared\Data\DigitsProgram.cs" />
+    <Compile Include="..\Data\MnistDownloader.cs" Link="Shared\Data\MnistDownloader.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Lets the test project see our "internal" classes. -->
+    <InternalsVisibleTo Include="SteelAI.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,5 +1,3 @@
-﻿#pragma warning disable CA1806, IDE0060
-using System;
 using System;
 using System.Diagnostics;
 using System.Globalization;
@@ -9,192 +7,223 @@ using System.Text;
 
 namespace Steel_AI.Data
 {
+    /// <summary>
+    /// Trains the handwritten digit network.
+    ///
+    /// The big change: it now learns in two stages.
+    ///   Stage 1 - MNIST: 60,000 digits written by hundreds of people. This is where
+    ///             the network learns what a "7" generally looks like.
+    ///   Stage 2 - Your drawings: a short top-up on your own canvas drawings (mixed
+    ///             with some MNIST so it doesn't forget stage 1), so it gets used to
+    ///             how YOU draw on THAT canvas.
+    /// With only one drawing per digit, the old version could memorise those ten
+    /// pictures but had nothing to learn "a 7 in general" from.
+    ///
+    /// It also reports accuracy on drawings it never trained on (MNIST's 10,000 test
+    /// digits, and 20% of your drawings once you have 50+). Accuracy on the training
+    /// data itself mostly measures memory, not skill.
+    ///
+    /// Usage: digits [epochs] [hidden] [learnRate] [options]
+    ///   --seed N            repeatable run (default 25)
+    ///   --no-shuffle        visit samples in file order (to see why shuffling matters)
+    ///   --mnist-limit N     only use the first N MNIST training digits (quick tests)
+    ///   --custom-epochs N   epochs for stage 2 (default 10)
+    ///   --custom-only       skip MNIST even if it's downloaded
+    /// </summary>
     internal static class DigitsProgram
     {
-        public static void Run(string[] args)
+        private const int MinDrawingsPerDigit = 20;
+
+        public static int Run(string[] args, Action<string>? log = null)
         {
-            int epochs = 20;
-            int hidden = 64;
-            double learnRate = 0.05;
-            if (args.Length > 1) int.TryParse(args[1], out epochs);
-            if (args.Length > 2) int.TryParse(args[2], out hidden);
-            if (args.Length > 3) double.TryParse(args[3], NumberStyles.Float, CultureInfo.InvariantCulture, out learnRate);
-            Console.WriteLine("===========================================");
-            Console.WriteLine(" STEEL AI: Handwritten Digits (Custom CSV)");
-            Console.WriteLine("===========================================\n");
-            // 1\. Locate dataset file
-            string customPath = @"Data\my_custom_digits.csv";
-            string mnistPath = @"Data\mnist_train.csv";
-            string? csvPath = File.Exists(customPath) ? customPath : (File.Exists(mnistPath) ? mnistPath : null);
-            // If no dataset exists, stop early before loading variables
-            if (csvPath == null)
+            log ??= Console.WriteLine;
+
+            // Positional numbers still work like before: digits 20 64 0.05
+            string[] positional = args.Skip(1).TakeWhile(a => !a.StartsWith("--")).ToArray();
+            int? epochsArg = positional.Length > 0 && int.TryParse(positional[0], out int e) ? e : null;
+            int hidden = positional.Length > 1 && int.TryParse(positional[1], out int h) ? h : 64;
+            double? rateArg = positional.Length > 2
+                && double.TryParse(positional[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double r) ? r : null;
+
+            int seed = CommandLine.GetInt(args, "--seed") ?? 25;
+            bool shuffle = !CommandLine.HasFlag(args, "--no-shuffle");
+            int? mnistLimit = CommandLine.GetInt(args, "--mnist-limit");
+            int customEpochs = CommandLine.GetInt(args, "--custom-epochs") ?? 10;
+            bool customOnly = CommandLine.HasFlag(args, "--custom-only");
+
+            log("===========================================");
+            log(" STEEL AI: Handwritten Digits");
+            log("===========================================");
+            log("");
+
+            // 1. Load whatever data we have.
+            DigitDataset? mnistTrain = customOnly ? null : DigitDataset.TryLoadMnist(training: true, mnistLimit);
+            DigitDataset? mnistTest = mnistTrain == null ? null : DigitDataset.TryLoadMnist(training: false);
+            DigitDataset? custom = File.Exists(DataPaths.CustomDigitsCsv)
+                ? DigitDataset.LoadCsv(DataPaths.CustomDigitsCsv)
+                : null;
+
+            if (mnistTrain == null && custom == null)
             {
-                Console.WriteLine("[ERROR] Dataset file not found!");
-                Console.WriteLine($" -> Launch CanvasForm and click 'Save Sample' to create '{customPath}'.");
-                Console.WriteLine($" -> Or place '{mnistPath}' inside your Data folder.");
-                Console.WriteLine("\nPress any key to exit..."); Console.ReadKey();
-                return;
+                log("[ERROR] No training data found.");
+                log(" -> Run 'download-mnist' (SteelAI.Console) to get the MNIST dataset, and/or");
+                log($" -> open the canvas and Save some drawings to '{DataPaths.CustomDigitsCsv}'.");
+                return 1;
             }
-            // 2\. Declare dataset variables in the main method scope
-            Console.WriteLine($"[INFO] Loading dataset from '{csvPath}'...");
-            var (inputs, targets, labels) = LoadCsvDataset(csvPath);
-            Console.WriteLine($"Training samples: {inputs.Length}");
-            Console.WriteLine($"Network architecture: 784 inputs ->; {hidden} hidden -> 10 outputs");
-            Console.WriteLine($"Learning rate: {learnRate}, Epochs: {epochs}\n");
-            var network = new NeuralNetwork(784, hidden, 10);
-            var algorithm = new Algorithm();
-            var rng = new Random(25);
-            int[] order = [.. Enumerable.Range(0, inputs.Length)];
+
+            log($"MNIST training digits: {mnistTrain?.Count.ToString() ?? "none (run download-mnist)"}");
+            log($"MNIST test digits:     {mnistTest?.Count.ToString() ?? "none"}");
+            log($"Your drawings:         {custom?.Count.ToString() ?? "none yet"}");
+
+            // Hold back 20% of your drawings as a test set, once there are enough to spare.
+            DigitDataset? customTrain = custom, customTest = null;
+            if (custom != null && custom.Count >= 50)
+            {
+                (customTrain, customTest) = custom.Split(0.2, seed);
+                log($"  -> {customTrain.Count} to train on, {customTest.Count} held back to test with");
+            }
+            log("");
+
+            var network = NeuralNetwork.WithSeed(seed, DigitDataset.PixelCount, hidden, 10);
+            log($"Network: 784 inputs -> {hidden} hidden -> 10 outputs, seed {seed}, shuffle {(shuffle ? "on" : "off")}");
             var totalTimer = Stopwatch.StartNew();
-            Console.WriteLine($"Before training accuracy: {Accuracy(network, algorithm, inputs, labels):P2}\n");
-            for (int epoch = 1; epoch <= epochs; epoch++)
+
+            // 2. Stage 1: MNIST.
+            if (mnistTrain != null)
             {
-                var epochTimer = Stopwatch.StartNew();
-                // Shuffle dataset each epoch
-                for (int i = order.Length - 1; i > 0; i--)
-                {
-                    int j = rng.Next(i + 1);
-                    (order[i], order[j]) = (order[j], order[i]);
-                }
-                foreach (int idx in order)
-                {
-                    Algorithm.ForwardPropagation(network.Layers, inputs[idx]);
-                    Algorithm.CalculateGradients(network.Layers, targets[idx]);
-                    Algorithm.UpdateParameters(network.Layers, learnRate);
-                }
-                double currentAccuracy = Accuracy(network, algorithm, inputs, labels);
-                Console.WriteLine($"Epoch {epoch,2}/{epochs} - Accuracy {currentAccuracy:P2} - {epochTimer.Elapsed.TotalSeconds:F1}s");
+                int epochs = epochsArg ?? 3;
+                double rate = rateArg ?? 0.3;
+                log("");
+                log($"Stage 1: MNIST, {epochs} epochs, learning rate {rate}");
+                TrainAndReport(network, mnistTrain, epochs, rate, shuffle, seed, mnistTest ?? mnistTrain, mnistTest != null ? "MNIST test" : "MNIST train", log);
             }
-            Console.WriteLine($"\nTotal training time: {totalTimer.Elapsed.TotalSeconds:F1}s");
-            PrintPerDigitAccuracy(network, algorithm, inputs, labels);
-            ShowSamples(network, algorithm, inputs, labels, Math.Min(3, inputs.Length));
-            // Save weights for CanvasForm real-time predictions
-            NetworkState.SaveNetworkState(network, "digit_model.json");
-            Console.WriteLine("\nModel saved to 'digit_model.json'.");
+
+            // 3. Stage 2: your drawings.
+            if (customTrain != null && customTrain.Count > 0)
+            {
+                DigitDataset stage2 = customTrain;
+                int epochs = customEpochs;
+                double rate = rateArg ?? 0.1;
+
+                if (mnistTrain != null)
+                {
+                    // Mix in some MNIST so the network doesn't "forget" stage 1 while it
+                    // adjusts to your drawings (people call this catastrophic forgetting).
+                    int refresherCount = Math.Min(mnistTrain.Count, Math.Max(500, 5 * customTrain.Count));
+                    int[] picks = Enumerable.Range(0, mnistTrain.Count).ToArray();
+                    Trainer.Shuffle(picks, new Random(seed));
+                    stage2 = DigitDataset.Combine(customTrain, mnistTrain.Take(picks.Take(refresherCount)));
+                    log("");
+                    log($"Stage 2: your drawings + {refresherCount} MNIST refreshers, {epochs} epochs, learning rate {rate}");
+                }
+                else
+                {
+                    epochs = epochsArg ?? 20;
+                    log("");
+                    log($"Training on your drawings only, {epochs} epochs, learning rate {rate}");
+                }
+
+                DigitDataset check = customTest ?? customTrain;
+                TrainAndReport(network, stage2, epochs, rate, shuffle, seed, check, customTest != null ? "your held-back drawings" : "your drawings", log);
+            }
+
+            log("");
+            log($"Total training time: {totalTimer.Elapsed.TotalSeconds:F1}s");
+
+            // 4. Final report.
+            if (mnistTest != null)
+            {
+                log($"MNIST test accuracy (10,000 unseen digits): {Accuracy(network, mnistTest):P2}");
+            }
+            if (custom != null)
+            {
+                if (customTest != null)
+                {
+                    log($"Accuracy on your held-back drawings: {Accuracy(network, customTest):P2}");
+                }
+                else
+                {
+                    log($"Accuracy on your drawings: {Accuracy(network, custom):P2}");
+                    log("  (it trained on these exact drawings, so this mostly measures memory)");
+                }
+                PrintPerDigit(network, customTest ?? custom, custom.CountPerDigit(), log);
+                ShowSamples(network, custom, Math.Min(3, custom.Count), log);
+            }
+
+            // 5. Save for the canvas.
+            Directory.CreateDirectory(DataPaths.ModelsFolder);
+            NetworkState.SaveNetworkState(network, DataPaths.DigitModelPath);
+            log("");
+            log($"Model saved to '{DataPaths.DigitModelPath}'.");
+            return 0;
         }
-        /// <summary> 
-        /// Safely reads CSV dataset formatted as: label, pixel0, pixel1, ..., pixel783 
-        /// </summary> 
-        private static (double[][] inputs, double[][] targets, int[] labels) LoadCsvDataset(string path)
+
+        private static void TrainAndReport(
+            NeuralNetwork network, DigitDataset train, int epochs, double rate,
+            bool shuffle, int seed, DigitDataset check, string checkName, Action<string> log)
         {
-            if (!File.Exists(path))
-            {
-                throw new FileNotFoundException($"CSV dataset file not found: {Path.GetFullPath(path)}");
-            }
-            var lines = File.ReadAllLines(path)
-                .Where(l => !string.IsNullOrWhiteSpace(l))
-                .ToList(); if (lines.Count == 0)
-            {
-                throw new InvalidOperationException($"CSV dataset file '{path}' is empty.");
-            }
-            // Skip header row if present
-            if (lines[0].StartsWith("label", StringComparison.OrdinalIgnoreCase))
-            {
-                lines.RemoveAt(0);
-            }
-            var inputsList = new List<double[]>();
-            var targetsList = new List<double[]>();
-            var labelsList = new List<int>();
-
-            for (int i = 0; i < lines.Count; i++)
-            {
-                var tokens = lines[i].Split(',');
-
-                // 1. Must have at least 785 elements (1 label + 784 pixels)
-                if (tokens.Length < 785) continue;
-
-                if (!int.TryParse(tokens[0], out int label) || label < 0 || label > 9)
+            var epochTimer = Stopwatch.StartNew();
+            Trainer.Train(network, train.Inputs, train.Targets, epochs, rate, shuffle, seed,
+                onEpochEnd: (epoch, loss) =>
                 {
-                    continue;
-                }
-
-                // 2. Build target vector
-                double[] target = new double[10];
-                target[label] = 1.0;
-
-                // 3. Extract 784 normalized pixel inputs safely
-                double[] input = new double[784];
-                bool validRow = true;
-
-                for (int p = 0; p < 784; p++)
-                {
-                    if (double.TryParse(tokens[p + 1], CultureInfo.InvariantCulture, out double val))
-                    {
-                        input[p] = val > 1.0 ? val / 255.0 : val;
-                    }
-                    else
-                    {
-                        validRow = false;
-                        break;
-                    }
-                }
-
-                if (validRow)
-                {
-                    inputsList.Add(input);
-                    targetsList.Add(target);
-                    labelsList.Add(label);
-                }
-            }
-
-            if (inputsList.Count == 0)
-            {
-                throw new InvalidOperationException("No valid 784-pixel drawing rows were found in the CSV file.");
-            }
-
-            return (inputsList.ToArray(), targetsList.ToArray(), labelsList.ToArray());
+                    log($"  Epoch {epoch,2}/{epochs} - loss {loss:F4} - accuracy on {checkName} {Accuracy(network, check):P2} - {epochTimer.Elapsed.TotalSeconds:F1}s");
+                    epochTimer.Restart();
+                });
         }
-        private static int Predict(NeuralNetwork network, Algorithm algorithm, double[] input)
+
+        /// <summary>The digit whose output neuron fired the strongest.</summary>
+        public static int Predict(NeuralNetwork network, double[] input)
         {
             double[] output = Algorithm.ForwardPropagation(network.Layers, input);
-            int best = 0; for (int i = 1; i < output.Length; i++)
+            int best = 0;
+            for (int i = 1; i < output.Length; i++)
             {
                 if (output[i] > output[best]) best = i;
             }
             return best;
         }
-        private static double Accuracy(NeuralNetwork network, Algorithm algorithm, double[][] inputs, int[] labels)
+
+        public static double Accuracy(NeuralNetwork network, DigitDataset data)
         {
             int correct = 0;
-            for (int i = 0; i < inputs.Length; i++)
+            for (int i = 0; i < data.Count; i++)
             {
-                if (Predict(network, algorithm, inputs[i]) == labels[i])
-                {
-                    correct++;
-                }
+                if (Predict(network, data.Inputs[i]) == data.Labels[i]) correct++;
             }
-            return (double)correct / inputs.Length;
+            return data.Count == 0 ? 0 : (double)correct / data.Count;
         }
 
-        private static void PrintPerDigitAccuracy(NeuralNetwork network, Algorithm algorithm, double[][] inputs, int[] labels)
+        private static void PrintPerDigit(NeuralNetwork network, DigitDataset data, int[] drawingsPerDigit, Action<string> log)
         {
             var correct = new int[10];
             var total = new int[10];
-
-            for (int i = 0; i < inputs.Length; i++)
+            for (int i = 0; i < data.Count; i++)
             {
-                int actual = labels[i];
+                int actual = data.Labels[i];
                 total[actual]++;
-                if (Predict(network, algorithm, inputs[i]) == actual)
-                {
-                    correct[actual]++;
-                }
+                if (Predict(network, data.Inputs[i]) == actual) correct[actual]++;
             }
 
-            Console.WriteLine("\nAccuracy by digit on dataset:");
+            log("");
+            log("By digit (accuracy, and how many drawings you've saved):");
             for (int digit = 0; digit < 10; digit++)
             {
                 double accuracy = total[digit] > 0 ? (double)correct[digit] / total[digit] : 0;
-                Console.WriteLine($" {digit}: {accuracy:P1} ({correct[digit]}/{total[digit]})");
+                string warning = drawingsPerDigit[digit] < MinDrawingsPerDigit
+                    ? $"  <- needs {MinDrawingsPerDigit - drawingsPerDigit[digit]} more drawings"
+                    : "";
+                log($" {digit}: {accuracy,7:P1} ({correct[digit]}/{total[digit]})   saved: {drawingsPerDigit[digit]}{warning}");
             }
         }
 
-        private static void ShowSamples(NeuralNetwork network, Algorithm algorithm, double[][] inputs, int[] labels, int count)
+        private static void ShowSamples(NeuralNetwork network, DigitDataset data, int count, Action<string> log)
         {
-            Console.WriteLine("\nSample test drawings as ASCII art:\n");
+            log("");
+            log("Some of your drawings as ASCII art:");
             for (int sample = 0; sample < count; sample++)
             {
-                double[] image = inputs[sample];
+                double[] image = data.Inputs[sample];
+                log($"Label {data.Labels[sample]}, network says {Predict(network, image)}");
                 for (int row = 0; row < 28; row += 2)
                 {
                     var line = new StringBuilder();
@@ -202,9 +231,8 @@ namespace Steel_AI.Data
                     {
                         line.Append(image[row * 28 + col] > 0.5 ? '*' : ' ');
                     }
-                    Console.WriteLine(line);
+                    log(line.ToString());
                 }
-                Console.WriteLine();
             }
         }
     }
