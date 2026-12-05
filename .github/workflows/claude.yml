@@ -12,6 +12,9 @@ on:
     types: [submitted]
   issues:
     types: [opened]
+  discussion_comment: 
+    types: [created]
+    
 
 # Serialize issue conversations. Give each PR request its own group so unrelated
 # review events cannot evict pending requests for that PR.
