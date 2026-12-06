@@ -8,9 +8,11 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 MODEL = "claude-sonnet-5-5"
-# Room for one complete reply. The word limit in CLAUDE.md keeps answers well under this,
-# so the cap only matters if something goes wrong, and then the answer is trimmed cleanly.
-MAX_TOKENS = 2000
+# The model thinks before it answers, and that thinking counts against max_tokens.
+# 8000 leaves plenty of room for the thinking plus a full 500-word reply; the old
+# 720-token cap is what cut replies off. If the cap is ever hit, the reply is trimmed cleanly.
+MAX_TOKENS = 8000
+EFFORT = "medium"
 RETRY_STATUS = {429, 500, 502, 503, 504, 529}
 CUT_NOTE = "\n\n_I stopped here to keep this comment short. Reply `@claude continue` for the rest._"
 
@@ -19,7 +21,7 @@ class AnswerError(Exception):
     """Claude could not produce an answer. The message is safe to show in a public comment."""
 
 
-def request(url, headers, payload=None, timeout=60):
+def request(url, headers, payload=None, timeout=120):
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     with urlopen(Request(url, headers=headers, data=data), timeout=timeout) as response:
         return json.load(response)
@@ -82,18 +84,14 @@ def _call(payload):
 
 def ask_claude(instructions, context, max_tokens=MAX_TOKENS):
     payload = {"model": MODEL, "max_tokens": max_tokens, "system": instructions,
-               # Without this, the model thinks before answering and the thinking uses up
-               # max_tokens: that cut replies off mid-sentence and sometimes left no text at all.
-               "thinking": {"type": "between_tools"},
-               "output_config": {"effort": "low"},
+               "output_config": {"effort": EFFORT},
                "messages": [{"role": "user", "content": json.dumps(context, ensure_ascii=False)}]}
     try:
         response = _call(payload)
     except AnswerError as exc:
-        # If the API ever rejects the thinking or effort settings, answer without them.
-        if len(exc.args) > 1 and exc.args[1] == 400 and re.search(r"thinking|effort|output_config", exc.args[2] or "", re.I):
-            for key in ("thinking", "output_config"):
-                payload.pop(key)
+        # If the API ever rejects the effort setting, answer without it.
+        if len(exc.args) > 1 and exc.args[1] == 400 and re.search(r"effort|output_config", exc.args[2] or "", re.I):
+            payload.pop("output_config")
             response = _call(payload)
         else:
             raise
