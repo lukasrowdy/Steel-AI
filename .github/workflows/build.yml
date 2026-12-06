@@ -1,0 +1,27 @@
+# Build check: compiles Steel AI on Windows (it targets net8.0-windows) on every
+# push and pull request, and on demand from the Actions tab ("Run workflow").
+# There is no test project yet. When one is added, add a `dotnet test` step here.
+name: Build check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build
+        run: dotnet build "Steel AI.csproj" --configuration Release
