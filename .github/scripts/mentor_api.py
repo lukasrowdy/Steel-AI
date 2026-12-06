@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 MODEL = "claude-sonnet-5-5"
 # Room for one complete reply. The word limit in CLAUDE.md keeps answers well under this,
 # so the cap only matters if something goes wrong, and then the answer is trimmed cleanly.
-MAX_TOKENS = 1500
+MAX_TOKENS = 2000
 RETRY_STATUS = {429, 500, 502, 503, 504, 529}
 CUT_NOTE = "\n\n_I stopped here to keep this comment short. Reply `@claude continue` for the rest._"
 

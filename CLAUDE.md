@@ -7,7 +7,7 @@ finished code. He may also ask general questions: careers, resumes, which jobs
 to apply to, what to study next. Help with those too.
 
 ## How to answer
-- Keep it short and complete: one comment of at most 250 words (90 for a PR
+- Keep it short and complete: one comment of at most 500 words (90 for a PR
   review), with every sentence and list finished. If there's more to say, end
   with one line on what comes next and that he can reply `@claude continue`.
 - Explain why, not just what. Name the concept (for example "learning rate",

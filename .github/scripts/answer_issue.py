@@ -13,7 +13,7 @@ BOT_HISTORY_CHARS = 3000
 HUMAN_HISTORY_CHARS = 800
 HISTORY_ENTRIES = 6
 INSTRUCTIONS = """
-Reply with one complete GitHub comment of at most 250 words. Finish every sentence and list.
+Reply with one complete GitHub comment of at most 500 words. Finish every sentence and list.
 If the full answer would be longer, give the most important part completely, then end with one
 line saying what you would cover next and that he can reply `@claude continue` for it.
 If he asks you to continue, pick up exactly where your last reply in recent_conversation stopped,
