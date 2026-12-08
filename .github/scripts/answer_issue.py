@@ -36,6 +36,33 @@ def recent_comments(base, number, count, github):
     return comments
 
 
+def repository_excerpts(question):
+    """Pick the README and any source files the question points at, with numbered lines."""
+    question = question.lower()
+    paths = [Path("README.md")]
+    sources = sorted(Path(".").glob("*.cs")) + sorted(Path("Data").glob("*.cs"))
+    named = [p for p in sources if p.stem.lower() in question]
+    if named or any(word in question for word in ("code", "train", "digit", "xor", "neural", "build", "canvas")):
+        paths += (named or sources)[:4]
+    # Include a named source file in full when it fits. Number its lines so
+    # a reviewer can verify the answer without guessing where an excerpt ends.
+    excerpts = {}
+    remaining = 18000
+    for path in paths:
+        if not path.is_file() or remaining < 400:
+            continue
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        numbered = "\n".join(f"{line_no}: {line}" for line_no, line in enumerate(lines, 1))
+        limit = min(remaining, 15000 if path in named else 2400)
+        excerpts[str(path)] = numbered if len(numbered) <= limit else numbered[:limit].rsplit("\n", 1)[0] + "\n[excerpt ends]"
+        remaining -= len(excerpts[str(path)])
+    return excerpts
+
+
+def clean_history(body, limit):
+    return re.sub(r"<!--.*?-->|\*\*Claude mentor\*\*", "", body).strip()[:limit]
+
+
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     actor = event["sender"]["login"]
@@ -63,30 +90,11 @@ def main():
                 continue
             if body.lower() == "@claude":
                 continue
-            limit = BOT_HISTORY_CHARS if MARKER in body else HUMAN_HISTORY_CHARS
-            body = re.sub(r"<!--.*?-->|\*\*Claude mentor\*\*", "", body).strip()
-            history.append(body[:limit])
+            history.append(clean_history(body, BOT_HISTORY_CHARS if MARKER in body else HUMAN_HISTORY_CHARS))
     context = {"title":item["title"], "original_question":(item.get("body") or "")[:4500],
                "recent_conversation":history[-HISTORY_ENTRIES:], "latest_message":(latest.get("body") or "")[:4500]}
-    question = (item["title"]+" "+context["original_question"]+" "+context["latest_message"]).lower()
-    paths = [Path("README.md")]
-    sources = sorted(Path(".").glob("*.cs")) + sorted(Path("Data").glob("*.cs"))
-    named = [p for p in sources if p.stem.lower() in question]
-    if named or any(word in question for word in ("code", "train", "digit", "xor", "neural", "build", "canvas")):
-        paths += (named or sources)[:4]
-    # Include a named source file in full when it fits. Number its lines so
-    # a reviewer can verify the answer without guessing where an excerpt ends.
-    excerpts = {}
-    remaining = 18000
-    for path in paths:
-        if not path.is_file() or remaining < 400:
-            continue
-        lines = path.read_text(encoding="utf-8-sig").splitlines()
-        numbered = "\n".join(f"{line_no}: {line}" for line_no, line in enumerate(lines, 1))
-        limit = min(remaining, 15000 if path in named else 2400)
-        excerpts[str(path)] = numbered if len(numbered) <= limit else numbered[:limit].rsplit("\n", 1)[0] + "\n[excerpt ends]"
-        remaining -= len(excerpts[str(path)])
-    context["repository_excerpts"] = excerpts
+    question = item["title"]+" "+context["original_question"]+" "+context["latest_message"]
+    context["repository_excerpts"] = repository_excerpts(question)
     instructions = Path("CLAUDE.md").read_text(encoding="utf-8-sig")
     instructions += INSTRUCTIONS
     try:
